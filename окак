@@ -1,38 +1,24 @@
 import requests
 from bs4 import BeautifulSoup
+import re
 from time import sleep
 
-def check(x,y):
-    return x.text[y:] if x else "Отсутствует информация"
+# Функция проверки элемента, возвращает текст или "Отсутствует информация"
+def check(element, start_idx):
+    return element.text[start_idx:] if element else "Отсутствует информация"
 
-
-def get_product_links(search):
-    total = total_pages(search)
+# Получение последней страницы поиска — заменённая реализация
+def get_last_page(search_query):
     base_url = 'https://obuv-tut2000.ru/magazin/search?gr_smart_search=1&search_text='
-    for page in range(1, total + 1):
-        if page == 1:
-            url = base_url + search
-        else:
-            url = f"{base_url}&page={page}"
-
-        r = requests.get(url)
-        soup = BeautifulSoup(r.text, "lxml")
-        data = soup.find_all("div", class_="product-item__top")
-
-        for i in data:
-            link_tag = i.find("a")
-            if link_tag:
-                yield "https://obuv-tut2000.ru" + link_tag.get("href")
-        sleep(1)
-
-def total_pages(search):
-    base_url = 'https://obuv-tut2000.ru/magazin/search?gr_smart_search=1&search_text='
-    url = base_url + search
+    url = base_url + search_query
     r = requests.get(url)
     soup = BeautifulSoup(r.text, "lxml")
     last_page_li = soup.find("li", class_="page-num page_last")
     if last_page_li:
-        href = last_page_li.find("a").get("href")
+        href_tag = last_page_li.find("a")
+        if not href_tag:
+            return 1
+        href = href_tag.get("href")
         try:
             page_number = int(href.split("p=")[-1].split("&")[0])
         except:
@@ -41,28 +27,92 @@ def total_pages(search):
     else:
         return 1
 
+# Генерирует URL товаров с учетом постраничной навигации
+def generate_product_urls(search_query):
+    total_pages = get_last_page(search_query)
+    for page in range(1, total_pages + 1):
+        url = f'https://obuv-tut2000.ru/magazin/search?p={page}&gr_smart_search=1&search_text={search_query}'
+        response = requests.get(url)
+        soup = BeautifulSoup(response.text, "lxml")
+        items = soup.find_all("div", class_="product-item__top")
+        for item in items:
+            href_tag = item.find("a")
+            if href_tag:
+                href = href_tag.get("href")
+                yield "https://obuv-tut2000.ru" + href
+        sleep(1)
 
+# Парсим данные каждого товара
+def parse_product(url):
+    response = requests.get(url)
+    soup = BeautifulSoup(response.text, "lxml")
+    data = soup.find("div", class_="card-page")
+    if not data:
+        return None
 
-search=input()
+    try:
+        name = data.find("h1").text
+        country = check(data.find("div", class_="gr-vendor-block"), 0)
+        article_tag = data.find("div", class_="shop2-product-article")
+        article = article_tag.text if article_tag else "Отсутствует информация"
+        color_tag = data.find("div", class_="option-item cvet odd")
+        color = color_tag.text[4:] if color_tag else "Отсутствует информация"
+        tipe = data.find("h1").text.split()
+        tipe_1 = tipe[0] if tipe else "Отсутствует информация"
+        upper_tag = data.find("div", class_="option-item material_verha_960 odd")
+        upper_material = upper_tag.text[14:] if upper_tag else "Отсутствует информация"
+        size_tag = data.find("div", class_="option-item razmery_v_korobke even")
+        size = size_tag.text[7:] if size_tag else "Отсутствует информация"
+        season = check(data.find("div", class_="option-item sezon even"), 0)
+        price_tag = data.find("strong")
+        price_str = price_tag.text.strip() if price_tag else ""
+        # Конвертация цены в число
+        price_numbers = re.findall(r'\d+', price_str)
+        price_value = int(''.join(price_numbers)) if price_numbers else 0
 
+        return {
+            'name': name,
+            'country': country,
+            'article': article,
+            'color': color,
+            'type': tipe_1,
+            'upper_material': upper_material,
+            'size': size,
+            'season': season,
+            'price': price_value
+        }
+    except AttributeError:
+        return None
 
-for card_url in get_product_links(search):
+# Запись результатов в файл
+def save_results(products, filename="sorted_products.txt"):
+    with open(filename, 'w', encoding='utf-8') as f:
+        for product in products:
+            f.write(f"Наименование: {product['name']}\n")
+            f.write(f"Страна: {product['country']}\n")
+            f.write(f"Артикул: {product['article']}\n")
+            f.write(f"Цвет: {product['color']}\n")
+            f.write(f"Тип: {product['type']}\n")
+            f.write(f"Материал верха: {product['upper_material']}\n")
+            f.write(f"Размер: {product['size']}\n")
+            f.write(f"Сезон: {product['season']}\n")
+            f.write(f"Цена: {product['price']} руб.\n")
+            f.write("="*40 + "\n")
+
+# Основной поток
+search_query = input("Введите поисковый запрос: ").strip()
+products = []
+
+for url in generate_product_urls(search_query):
     sleep(3)
+    product_data = parse_product(url)
+    if product_data:
+        products.append(product_data)
 
-    response = requests.get(card_url)
+# Сортируем по цене
+products.sort(key=lambda x: x['price'])
 
-    soup_1 = BeautifulSoup(response.text,"lxml")
+# Сохраняем результаты
+save_results(products)
 
-    data=soup_1.find("div", class_="card-page")
-    name=data.find("h1").text
-    country=data.find("div",class_="gr-vendor-block")
-    country_f=check(country,0)
-    article=data.find("div",class_="shop2-product-article").text
-    color=data.find("div",class_="option-item cvet odd").text[4:]
-    tipe=data.find("h1").text.split()
-    tipe_1=tipe[0]
-    upper_material=data.find("div",class_="option-item material_verha_960 odd").text[14:]
-    size=data.find("div",class_="option-item razmery_v_korobke even").text[7:]
-    season=data.find("div",class_="option-item sezon even")
-    price=data.find("strong").text
-    print(country_f)
+print("Парсинг завершен. Результаты сохранены в файл 'sorted_products.txt'.")
